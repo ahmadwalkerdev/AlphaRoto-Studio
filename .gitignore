@@ -1,0 +1,24 @@
+# Lingkungan lokal dan cache Python
+.venv/
+.venv-gpu/
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Hasil build lokal/CI (diterbitkan lewat GitHub Releases, bukan repo)
+build/
+dist/
+dist-installer/
+*.egg-info/
+
+# Model AI diunduh terpisah; folder models tetap ada lewat .gitkeep
+models/*
+!models/.gitkeep
+*.onnx
+*.part
+
+# Output video hasil proses
+*_alpha.webm
+*_alpha.mov
+*_alpha/

@@ -1,0 +1,7 @@
+# AlphaRoto Studio — dependensi dasar (CPU). Untuk NVIDIA CUDA gunakan
+# requirements-gpu.txt sebagai PENGGANTI baris onnxruntime di bawah.
+PySide6>=6.6
+opencv-python-headless>=4.8
+numpy>=1.26,<3
+imageio-ffmpeg>=0.5
+onnxruntime>=1.17
