@@ -20,6 +20,13 @@ def test_version_is_1_3_2():
     assert '!define APP_VERSION "1.3.2"' in read("installer/AlphaRotoStudio.nsi")
 
 
+def test_installer_always_creates_desktop_shortcuts():
+    nsi = read("installer/AlphaRotoStudio.nsi")
+    assert 'CreateShortcut "$DESKTOP\\${APP_NAME}.lnk"' in nsi
+    assert 'CreateShortcut "$DESKTOP\\Alpha MOV Player.lnk"' in nsi
+    assert "UnselectSection ${SEC_DESKTOP}" not in nsi
+
+
 def test_updater_uses_nsis_silent_args():
     from alpha_roto.core.updater import installer_args
 

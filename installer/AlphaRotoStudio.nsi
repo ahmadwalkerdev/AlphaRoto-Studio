@@ -234,11 +234,8 @@ Function .onInit
         downgrade_ok:
       ${EndIf}
     ${EndIf}
-    ; Upgrade: hormati pilihan shortcut Desktop sebelumnya. Bila pengguna
-    ; sudah menghapusnya, update senyap tidak membuatnya lagi diam-diam.
-    ${IfNot} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
-      !insertmacro UnselectSection ${SEC_DESKTOP}
-    ${EndIf}
+    ; Shortcut Desktop selalu dipastikan ada pada instal dan update,
+    ; termasuk update senyap dari dalam aplikasi.
   ${EndIf}
 
   ${IfNot} ${Silent}
