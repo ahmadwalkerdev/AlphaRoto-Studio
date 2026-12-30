@@ -9,7 +9,7 @@ on:
       tag:
         description: "Tag rilis, harus cocok dengan alpha_roto.__version__ (contoh: v1.3.1)"
         required: true
-        default: "v1.3.1"
+        default: "v1.3.2"
         type: string
 
 permissions:
@@ -121,7 +121,11 @@ jobs:
           $required = @(
             "dist\AlphaRotoStudio\AlphaRotoStudio.exe",
             "dist\AlphaRotoStudio\AlphaMovPlayer.exe",
-            "dist\AlphaRotoStudio\_internal"
+            "dist\AlphaRotoStudio\_internal",
+                "dist\AlphaRotoStudio\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll",
+              "dist\AlphaRotoStudio\_internal\onnxruntime\capi\cudart64_12.dll",
+              "dist\AlphaRotoStudio\_internal\onnxruntime\capi\cublasLt64_12.dll",
+              "dist\AlphaRotoStudio\_internal\onnxruntime\capi\cudnn64_9.dll"
           )
           foreach ($path in $required) {
             if (-not (Test-Path -LiteralPath $path)) {
