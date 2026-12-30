@@ -1,0 +1,296 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag rilis, harus cocok dengan alpha_roto.__version__ (contoh: v1.3.1)"
+        required: true
+        default: "v1.3.1"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build installer dan terbitkan rilis
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-gpu.txt
+
+      - name: Tentukan dan verifikasi tag/version
+        id: release
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:REF_NAME -ne "main") {
+            throw "Workflow_dispatch rilis hanya boleh dijalankan dari branch main, bukan '$env:REF_NAME'."
+          }
+          $tag = if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $env:INPUT_TAG.Trim()
+          } else {
+            $env:REF_NAME.Trim()
+          }
+
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Tag tidak valid: '$tag'. Gunakan format vMAJOR.MINOR.PATCH, contoh v1.3.1."
+          }
+          $version = $tag.Substring(1)
+
+          $appVersion = (& python -c "from alpha_roto import __version__; print(__version__)").Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "Gagal membaca alpha_roto.__version__."
+          }
+          if ($appVersion -ne $version) {
+            throw "Tag $tag tidak cocok dengan alpha_roto.__version__ $appVersion. Samakan versi source dan tag sebelum rilis."
+          }
+
+          # workflow_dispatch boleh membuat tag pertama dari commit main.
+          # Bila tag sudah ada, tag itu wajib menunjuk commit yang sama agar
+          # aset rilis tidak diam-diam diganti dari source yang berbeda.
+          $existingTagCommit = (& git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>$null)
+          if ($LASTEXITCODE -eq 0 -and $existingTagCommit) {
+            $existingTagCommit = $existingTagCommit.Trim()
+            if ($existingTagCommit -ne $env:GITHUB_SHA) {
+              throw "Tag $tag sudah ada pada commit $existingTagCommit, bukan commit workflow $env:GITHUB_SHA. Gunakan tag/versi baru."
+            }
+          }
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Tag rilis: $tag"
+          Write-Host "Versi aplikasi: $version"
+
+      - name: Install dependensi GPU, PyInstaller, dan pytest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "Upgrade pip gagal." }
+          python -m pip install -r requirements-gpu.txt "pyinstaller>=6,<7" pytest
+          if ($LASTEXITCODE -ne 0) { throw "Install dependensi gagal." }
+
+      - name: Jalankan unit test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pytest -q
+          if ($LASTEXITCODE -ne 0) { throw "Unit test gagal." }
+
+      - name: Build payload PyInstaller onedir
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m PyInstaller --clean --noconfirm AlphaRotoStudio.spec
+          if ($LASTEXITCODE -ne 0) { throw "Build PyInstaller gagal." }
+
+          $required = @(
+            "dist\AlphaRotoStudio\AlphaRotoStudio.exe",
+            "dist\AlphaRotoStudio\AlphaMovPlayer.exe",
+            "dist\AlphaRotoStudio\_internal"
+          )
+          foreach ($path in $required) {
+            if (-not (Test-Path -LiteralPath $path)) {
+              throw "Payload onedir tidak lengkap: $path tidak ditemukan."
+            }
+          }
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Install NSIS lewat Chocolatey gagal." }
+
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { $makensis = $command.Source }
+          }
+          if (-not $makensis) {
+            throw "NSIS terpasang tetapi makensis.exe tidak ditemukan."
+          }
+          Write-Host "makensis: $makensis"
+          & $makensis /VERSION
+          if ($LASTEXITCODE -ne 0) { throw "makensis.exe tidak bisa dijalankan." }
+
+      - name: Build installer NSIS dan update.json
+        id: installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $installerName = "AlphaRotoStudio-Setup-$version.exe"
+          $installerPath = Join-Path "dist-installer" $installerName
+          $manifestPath = Join-Path "dist-installer" "update.json"
+
+          New-Item -ItemType Directory -Force -Path "dist-installer" | Out-Null
+
+          $payloadBytes = (
+            Get-ChildItem -LiteralPath "dist\AlphaRotoStudio" -Recurse -File |
+              Measure-Object -Property Length -Sum
+          ).Sum
+          $estimatedSizeKb = [Math]::Max(1, [Math]::Floor($payloadBytes / 1024))
+
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          $makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { $makensis = $command.Source }
+          }
+          if (-not $makensis) { throw "makensis.exe tidak ditemukan." }
+
+          & $makensis /V2 `
+            "/DAPP_VERSION=$version" `
+            "/DPAYLOAD_DIR=$PWD\dist\AlphaRotoStudio" `
+            "/DSOURCE_DIR=$PWD" `
+            "/DOUTPUT_FILE=$PWD\$installerPath" `
+            "/DESTIMATED_SIZE_KB=$estimatedSizeKb" `
+            "installer\AlphaRotoStudio.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "Kompilasi installer NSIS gagal." }
+
+          $env:ALPHAROTO_UPDATE_BASE_URL = "https://github.com/ahmadwalkerdev/AlphaRoto-Studio/releases/download/$tag"
+          python tools\make_update_manifest.py `
+            --installer $installerPath `
+            --version $version `
+            --base-url $env:ALPHAROTO_UPDATE_BASE_URL `
+            --notes "AlphaRoto Studio $version" `
+            --output $manifestPath
+          if ($LASTEXITCODE -ne 0) { throw "Pembuatan update.json gagal." }
+
+          foreach ($path in @($installerPath, $manifestPath)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "File rilis tidak ditemukan: $path"
+            }
+          }
+
+          $installer = Get-Item -LiteralPath $installerPath
+          $manifestFile = Get-Item -LiteralPath $manifestPath
+          $installerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $expectedInstallerUrl = "$env:ALPHAROTO_UPDATE_BASE_URL/$installerName"
+
+          if ($manifest.version -ne $version) {
+            throw "Versi update.json tidak cocok: $($manifest.version) != $version"
+          }
+          if ($manifest.installer_url -ne $expectedInstallerUrl) {
+            throw "installer_url update.json tidak cocok: $($manifest.installer_url)"
+          }
+          if ($manifest.sha256 -ne $installerHash) {
+            throw "SHA-256 update.json tidak cocok dengan installer."
+          }
+          if ([int64]$manifest.size -ne $installer.Length) {
+            throw "Ukuran update.json tidak cocok dengan installer."
+          }
+
+          Write-Host "Installer: $($installer.FullName)"
+          Write-Host "Ukuran installer: $($installer.Length) byte"
+          Write-Host "SHA-256 installer: $installerHash"
+          Write-Host "Manifest: $($manifestFile.FullName)"
+          Write-Host "Ukuran update.json: $($manifestFile.Length) byte"
+          Write-Host "SHA-256 update.json: $manifestHash"
+
+          "installer_name=$installerName" >> $env:GITHUB_OUTPUT
+          "installer_path=$installerPath" >> $env:GITHUB_OUTPUT
+          "installer_size=$($installer.Length)" >> $env:GITHUB_OUTPUT
+          "installer_sha256=$installerHash" >> $env:GITHUB_OUTPUT
+          "manifest_path=$manifestPath" >> $env:GITHUB_OUTPUT
+
+          @"
+          ## Artefak rilis
+
+          - Installer: ``$installerName`` ($($installer.Length) byte)
+          - SHA-256 installer: ``$installerHash``
+          - Manifest: ``update.json`` ($($manifestFile.Length) byte)
+          - SHA-256 update.json: ``$manifestHash``
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Buat atau perbarui GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          INSTALLER_NAME: ${{ steps.installer.outputs.installer_name }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.installer_path }}
+          INSTALLER_SIZE: ${{ steps.installer.outputs.installer_size }}
+          INSTALLER_SHA256: ${{ steps.installer.outputs.installer_sha256 }}
+          MANIFEST_PATH: ${{ steps.installer.outputs.manifest_path }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $title = "AlphaRoto Studio $version"
+          $notesPath = Join-Path $env:RUNNER_TEMP "alpharoto-release-notes.md"
+
+          @"
+          AlphaRoto Studio $version untuk Windows 10/11 64-bit.
+
+          Unduh dan jalankan ``$env:INSTALLER_NAME`` untuk memasang aplikasi per-user tanpa admin. File ``update.json`` dipakai updater bawaan aplikasi; pengguna tidak perlu mengunduhnya manual.
+
+          Ukuran installer: $env:INSTALLER_SIZE byte
+          SHA-256 installer: ``$env:INSTALLER_SHA256``
+
+          Catatan: installer belum code-signed, jadi SmartScreen mungkin menampilkan peringatan publisher tidak dikenal. Model AI Robust Video Matting tidak dibundel dan diunduh terpisah dari dalam aplikasi.
+          "@ | Set-Content -LiteralPath $notesPath -Encoding utf8
+
+          & gh release view $tag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+
+          if ($releaseExists) {
+            Write-Host "Release $tag sudah ada; memperbarui judul/catatan dan mengunggah ulang aset."
+            & gh release edit $tag --title $title --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { throw "Gagal memperbarui GitHub Release $tag." }
+
+            & gh release upload $tag $env:INSTALLER_PATH $env:MANIFEST_PATH --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Gagal mengunggah aset ke GitHub Release $tag." }
+          } else {
+            Write-Host "Membuat GitHub Release $tag dari commit $env:GITHUB_SHA."
+            & gh release create $tag $env:INSTALLER_PATH $env:MANIFEST_PATH `
+              --target $env:GITHUB_SHA `
+              --title $title `
+              --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { throw "Gagal membuat GitHub Release $tag." }
+          }
+
+          & gh release view $tag --json tagName,name,url,isDraft,isPrerelease
+          if ($LASTEXITCODE -ne 0) { throw "Release $tag tidak bisa diverifikasi sesudah diterbitkan." }
