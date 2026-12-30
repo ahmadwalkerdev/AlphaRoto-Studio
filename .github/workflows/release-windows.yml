@@ -75,9 +75,15 @@ jobs:
           # workflow_dispatch boleh membuat tag pertama dari commit main.
           # Bila tag sudah ada, tag itu wajib menunjuk commit yang sama agar
           # aset rilis tidak diam-diam diganti dari source yang berbeda.
-          $existingTagCommit = (& git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>$null)
-          if ($LASTEXITCODE -eq 0 -and $existingTagCommit) {
-            $existingTagCommit = $existingTagCommit.Trim()
+          $existingTag = (& git tag --list $tag)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Gagal memeriksa tag $tag yang sudah ada."
+          }
+          if ($existingTag) {
+            $existingTagCommit = (& git rev-list -n 1 $tag).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $existingTagCommit) {
+              throw "Gagal membaca commit tag $tag."
+            }
             if ($existingTagCommit -ne $env:GITHUB_SHA) {
               throw "Tag $tag sudah ada pada commit $existingTagCommit, bukan commit workflow $env:GITHUB_SHA. Gunakan tag/versi baru."
             }
@@ -87,6 +93,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           Write-Host "Tag rilis: $tag"
           Write-Host "Versi aplikasi: $version"
+          exit 0
 
       - name: Install dependensi GPU, PyInstaller, dan pytest
         shell: pwsh
