@@ -209,9 +209,11 @@ NSIS sendiri bisa dikompilasi ulang di Linux dengan `makensis` sesudah
 payload Windows tersedia, tetapi itu tidak menggantikan freeze Windows.
 
 Catatan: payload/installer hasil build **tidak** berisi model AI; pengguna
-mengunduhnya sekali dari dalam aplikasi. Varian GPU membundel DLL runtime
-CUDA 12/cuDNN 9 dari paket NVIDIA resmi, jadi CUDA Toolkit/cuDNN sistem
-tidak wajib; driver NVIDIA yang cukup baru tetap wajib (CUDA 12.8:
+mengunduhnya sekali dari dalam aplikasi. Varian GPU membundel allowlist
+DLL runtime CUDA 12/cuDNN 9 yang benar-benar dibutuhkan provider CUDA
+dan model RVM dari paket NVIDIA resmi (bukan semua DLL paket NVIDIA),
+jadi CUDA Toolkit/cuDNN sistem tidak wajib; driver NVIDIA yang cukup
+baru tetap wajib (CUDA 12.8:
 driver Windows 570.65+). Provider tersedia di log bukan bukti CUDA aktif;
 cek baris "Provider aktif sesi" harus memuat `CUDAExecutionProvider`.
 Installer belum code-signed, jadi SmartScreen bisa memperingatkan publisher

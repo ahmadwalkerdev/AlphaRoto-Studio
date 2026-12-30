@@ -43,16 +43,57 @@ try:
     binaries += collect_dynamic_libs("cv2")
 
     # Paket nvidia-*-cu12 tidak diimpor sebagai modul Python oleh aplikasi,
-    # jadi PyInstaller tidak otomatis membawa DLL-nya. Kumpulkan DLL dari
-    # site-packages/nvidia/*/bin ke onnxruntime/capi, folder yang sama
-    # dengan onnxruntime_providers_cuda.dll, agar pencarian DLL Windows
-    # menemukan cudart/cuBLAS/cuFFT/cuRAND/NVRTC/cuDNN tanpa CUDA Toolkit
-    # sistem. Lisensi paket NVIDIA ikut disertakan.
+    # jadi PyInstaller tidak otomatis membawa DLL-nya. Allowlist eksplisit
+    # di bawah adalah dependensi PE onnxruntime_providers_cuda.dll
+    # (cudart/cuBLAS/cuBLASLt/cuFFT/cuDNN) plus sublibrary cuDNN untuk
+    # conv/pooling/graph RVM dan NVRTC untuk engines runtime-compiled.
+    # JANGAN glob semua nvidia/*/bin/*.dll: itu ikut membawa cudnn_adv
+    # (RNN/CTC/attention, tidak dipakai RVM), duplikat nvrtc .alt, dan
+    # cuRAND sehingga payload membengkak >1,9 GB dan makensis 32-bit
+    # gagal memory-map. DLL ditaruh di onnxruntime/capi, folder yang sama
+    # dengan onnxruntime_providers_cuda.dll. Lisensi paket yang DLL-nya
+    # benar-benar ikut payload disertakan.
+    NVIDIA_DLL_ALLOWLIST = (
+        "cudart64_12.dll",
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cufft64_11.dll",
+        "nvJitLink_120_0.dll",
+        "nvrtc64_120_0.dll",
+        # Nama builtins mengikuti minor CUDA (mis. ...64_129.dll untuk
+        # 12.9); pola satu file ini ditangani khusus di bawah.
+        "nvrtc-builtins64_*.dll",
+        "cudnn64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_ops64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+        "cudnn_engines_tensor_ir64_9.dll",
+        "cudnn_ext64_9.dll",
+    )
+    NVIDIA_LICENSE_PACKAGES = (
+        "nvidia_cuda_runtime_cu12",
+        "nvidia_cublas_cu12",
+        "nvidia_cufft_cu12",
+        "nvidia_nvjitlink_cu12",
+        "nvidia_cuda_nvrtc_cu12",
+        "nvidia_cudnn_cu12",
+    )
     site_packages = Path(sysconfig.get_paths()["purelib"])
-    nvidia_dlls = sorted((site_packages / "nvidia").glob("*/bin/*.dll"))
+    nvidia_dlls = []
+    for dll_name in NVIDIA_DLL_ALLOWLIST:
+        matches = sorted((site_packages / "nvidia").glob(f"*/bin/{dll_name}"))
+        if matches:
+            nvidia_dlls.append(matches[0])
+        else:
+            print(f"PERINGATAN spec: DLL NVIDIA {dll_name} tidak ditemukan")
     binaries += [(str(dll), "onnxruntime/capi") for dll in nvidia_dlls]
-    nvidia_licenses = sorted(
-        site_packages.glob("nvidia_*-cu12-*.dist-info/licenses/*"))
+    nvidia_licenses = []
+    for package in NVIDIA_LICENSE_PACKAGES:
+        nvidia_licenses += sorted(
+            site_packages.glob(f"{package}-*.dist-info/licenses/*"))
     datas += [(str(license_file), "licenses/nvidia")
               for license_file in nvidia_licenses if license_file.is_file()]
     if nvidia_dlls:

@@ -175,7 +175,24 @@ def test_gpu_requirements_and_spec_bundle_cuda12_cudnn9_dlls():
     req = read("requirements-gpu.txt")
     assert "onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27" in req
     spec = read("AlphaRotoStudio.spec")
-    assert '"nvidia").glob("*/bin/*.dll")' in spec
+    # Glob semua DLL NVIDIA membuat payload >1,9 GB dan makensis gagal
+    # memory-map; spec wajib allowlist eksplisit dependensi CUDA EP + RVM.
+    assert '"nvidia").glob("*/bin/*.dll")' not in spec
+    assert "NVIDIA_DLL_ALLOWLIST" in spec
+    for dll in ("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll",
+                "cufft64_11.dll", "nvJitLink_120_0.dll",
+                "nvrtc64_120_0.dll", "cudnn64_9.dll", "cudnn_cnn64_9.dll",
+                "cudnn_ops64_9.dll", "cudnn_graph64_9.dll",
+                "cudnn_heuristic64_9.dll",
+                "cudnn_engines_precompiled64_9.dll",
+                "cudnn_engines_runtime_compiled64_9.dll",
+                "cudnn_engines_tensor_ir64_9.dll", "cudnn_ext64_9.dll"):
+        assert dll in spec
+    # Tidak dipakai RVM/provider: RNN/CTC/attention, duplikat NVRTC alt,
+    # dan cuRAND tidak boleh ikut payload lagi.
+    for dll in ("cudnn_adv64_9.dll", "nvrtc64_120_0.alt.dll",
+                "curand64_10.dll"):
+        assert dll not in spec
     assert '"onnxruntime/capi"' in spec
     workflow = read(".github/workflows/release-windows.yml")
     for dll in ("onnxruntime_providers_cuda.dll", "cudart64_12.dll",
