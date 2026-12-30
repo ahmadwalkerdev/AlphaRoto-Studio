@@ -1,9 +1,14 @@
 # AlphaRoto Studio — varian NVIDIA CUDA (RTX 3070 Ti / VRAM 8GB).
 # JANGAN pasang bersamaan dengan onnxruntime CPU di venv yang sama.
-# Butuh driver NVIDIA + CUDA 12.x + cuDNN 9 yang cocok dengan versi
-# onnxruntime-gpu (lihat README bagian Troubleshooting CUDA).
+#
+# Pin <1.27 disengaja: onnxruntime-gpu PyPI 1.21–1.26 adalah build
+# CUDA 12.8 + cuDNN 9, sedangkan >=1.27 default-nya CUDA 13. Ekstra
+# [cuda,cudnn] memasang DLL runtime NVIDIA CUDA 12/cuDNN 9 sebagai paket
+# pip (termasuk dependensi cuBLAS/cuFFT/cuRAND/NVRTC), sehingga payload
+# Windows tidak bergantung pada CUDA Toolkit/cuDNN sistem. Driver NVIDIA
+# tetap wajib; untuk CUDA 12.8 gunakan driver Windows 570.65+.
 PySide6>=6.6
 opencv-python-headless>=4.8
 numpy>=1.26,<3
 imageio-ffmpeg>=0.5
-onnxruntime-gpu>=1.17
+onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27

@@ -4,9 +4,9 @@ Script ini TIDAK mengunggah file apa pun. Direktur mengunggah Setup.exe ke
 penyimpanan sementara terlebih dahulu, lalu menjalankan contoh:
 
   python tools/make_update_code.py \
-    --installer dist-installer/AlphaRotoStudio-Setup-1.3.1.exe \
-    --installer-url https://contoh.invalid/AlphaRotoStudio-Setup-1.3.1.exe \
-    --version 1.3.1 \
+    --installer dist-installer/AlphaRotoStudio-Setup-1.3.2.exe \
+    --installer-url https://contoh.invalid/AlphaRotoStudio-Setup-1.3.2.exe \
+    --version 1.3.2 \
     --valid-days 2 \
     --notes "Masking Detail Kabel/Panel E/F"
 
@@ -14,7 +14,7 @@ Atau dari update.json yang sudah dibuat build_installer.bat:
 
   python tools/make_update_code.py \
     --manifest dist-installer/update.json \
-    --installer-url https://contoh.invalid/AlphaRotoStudio-Setup-1.3.1.exe \
+    --installer-url https://contoh.invalid/AlphaRotoStudio-Setup-1.3.2.exe \
     --valid-days 2
 
 Kode ALPHAROTO-UPDATE-v1:... yang dicetak ditempel Ahmad lewat tombol

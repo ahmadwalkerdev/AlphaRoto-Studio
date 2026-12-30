@@ -4,7 +4,8 @@ import pytest
 
 from alpha_roto.core import chroma
 from alpha_roto.core.ffmpeg_tools import build_export_command, unique_output_path
-from alpha_roto.core.rvm import MODEL_MD5, MODEL_URLS, auto_downsample
+from alpha_roto.core.rvm import (MODEL_MD5, MODEL_URLS, auto_downsample,
+                                   build_rvm_feeds, onnx_input_dtype)
 from alpha_roto.core.settings import (ProcessingSettings, hex_to_rgb,
                                       load_preset, rgb_to_hex, save_preset)
 from alpha_roto.core.video import collect_videos, estimate_seconds, VideoInfo
@@ -301,3 +302,26 @@ def test_update_config_roundtrip(tmp_path):
     loaded = load_update_config(path)
     assert loaded.manifest_url == "https://example.com/update.json"
     assert loaded.auto_check is False
+
+
+def test_rvm_fp16_feeds_follow_per_input_onnx_types():
+    # Metadata model resmi rvm_mobilenetv3_fp16.onnx: src/states FP16,
+    # downsample_ratio FP32. Regresi 1.3.1 mengirim ratio FP16 sehingga
+    # ONNX Runtime menolak INVALID_ARGUMENT.
+    input_types = {
+        "src": "tensor(float16)",
+        "r1i": "tensor(float16)", "r2i": "tensor(float16)",
+        "r3i": "tensor(float16)", "r4i": "tensor(float16)",
+        "downsample_ratio": "tensor(float)",
+    }
+    states = [np.zeros((1, 2, 3, 4), dtype=np.float32), None, None, None]
+    feeds = build_rvm_feeds(solid((10, 20, 30), 8, 8), states, 0.5,
+                            input_types)
+    assert feeds["src"].dtype == np.float16
+    for name in ("r1i", "r2i", "r3i", "r4i"):
+        assert feeds[name].dtype == np.float16
+    assert feeds["downsample_ratio"].dtype == np.float32
+    assert feeds["downsample_ratio"].tolist() == [0.5]
+    assert onnx_input_dtype("tensor(float)") == np.dtype(np.float32)
+    with pytest.raises(ValueError):
+        onnx_input_dtype("tensor(string)")

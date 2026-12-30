@@ -1,4 +1,4 @@
-"""Unit tests packaging v1.3.1: PyInstaller onedir + installer NSIS.
+"""Unit tests packaging v1.3.2: PyInstaller onedir + installer NSIS.
 
 Tes ini tidak membutuhkan Windows: argumen updater dan isi spec/script
 diperiksa sebagai teks/kontrak. Bukti exe/installer Windows tetap harus
@@ -13,11 +13,11 @@ def read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
-def test_version_is_1_3_1():
+def test_version_is_1_3_2():
     from alpha_roto import __version__
 
-    assert __version__ == "1.3.1"
-    assert '!define APP_VERSION "1.3.1"' in read("installer/AlphaRotoStudio.nsi")
+    assert __version__ == "1.3.2"
+    assert '!define APP_VERSION "1.3.2"' in read("installer/AlphaRotoStudio.nsi")
 
 
 def test_updater_uses_nsis_silent_args():
@@ -114,7 +114,7 @@ def test_github_release_workflow_contract():
     for expected in (
         'tags:\n      - "v*"',
         "workflow_dispatch:",
-        'default: "v1.3.1"',
+        'default: "v1.3.2"',
         "branch main",
         "permissions:\n  contents: write",
         "runs-on: windows-latest",
@@ -162,3 +162,15 @@ def test_gitignore_keeps_builds_and_models_out_of_repo():
     ):
         assert expected in gitignore
     assert (ROOT / "models" / ".gitkeep").is_file()
+
+
+def test_gpu_requirements_and_spec_bundle_cuda12_cudnn9_dlls():
+    req = read("requirements-gpu.txt")
+    assert "onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27" in req
+    spec = read("AlphaRotoStudio.spec")
+    assert '"nvidia").glob("*/bin/*.dll")' in spec
+    assert '"onnxruntime/capi"' in spec
+    workflow = read(".github/workflows/release-windows.yml")
+    for dll in ("onnxruntime_providers_cuda.dll", "cudart64_12.dll",
+                "cublasLt64_12.dll", "cudnn64_9.dll"):
+        assert dll in workflow

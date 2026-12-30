@@ -6,6 +6,8 @@ RVM adalah human matting — terbaik untuk orang; objek/UI umum tidak dijamin.
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 import urllib.request
 from pathlib import Path
 from typing import Callable
@@ -97,6 +99,85 @@ def auto_downsample(width: int, height: int) -> float:
     return 0.125
 
 
+_ONNX_TYPE_TO_NUMPY = {
+    "tensor(float16)": np.float16,
+    "tensor(float)": np.float32,
+    "tensor(double)": np.float64,
+    "tensor(int64)": np.int64,
+    "tensor(int32)": np.int32,
+}
+
+
+def onnx_input_dtype(type_name: str) -> np.dtype:
+    """Petakan tipe input ONNX Runtime ke dtype NumPy yang persis.
+
+    Model RVM FP16 resmi tidak seragam: src/r1i..r4i float16, tetapi
+    downsample_ratio float32. Karena itu dtype tidak boleh ditebak dari
+    nama model atau input pertama saja.
+    """
+    try:
+        return np.dtype(_ONNX_TYPE_TO_NUMPY[str(type_name).strip()])
+    except KeyError as exc:
+        raise ValueError(f"Tipe input ONNX tidak didukung: {type_name}") from exc
+
+
+def build_rvm_feeds(frame_bgr: np.ndarray, states: list[np.ndarray | None],
+                    ratio: float, input_types: dict[str, str]) -> dict[str, np.ndarray]:
+    """Bangun feed RVM dengan dtype mengikuti metadata tiap input sesi."""
+    rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    src = np.transpose(rgb, (2, 0, 1))[None]
+    feeds: dict[str, np.ndarray] = {
+        "src": src.astype(onnx_input_dtype(input_types["src"]), copy=False)
+    }
+    for i in range(4):
+        name = f"r{i + 1}i"
+        dtype = onnx_input_dtype(input_types[name])
+        state = states[i]
+        if state is None:
+            state = np.zeros((1, 1, 1, 1), dtype=dtype)
+        feeds[name] = np.asarray(state).astype(dtype, copy=False)
+    feeds["downsample_ratio"] = np.array(
+        [ratio], dtype=onnx_input_dtype(input_types["downsample_ratio"]))
+    return feeds
+
+
+def _preload_cuda_dlls(ort, log: Callable[[str], None]) -> None:
+    """Muat DLL CUDA/cuDNN paket NVIDIA/bundel PyInstaller bila tersedia.
+
+    Di payload onedir, DLL NVIDIA ditaruh spec di onnxruntime/capi. Di
+    venv, paket nvidia-*-cu12 menaruhnya di site-packages/nvidia/*/bin.
+    preload_dlls(directory="") adalah jalur resmi ORT untuk paket NVIDIA;
+    add_dll_directory membantu layout frozen. Kegagalan dicatat, bukan
+    disembunyikan, lalu pembuatan sesi tetap dicoba agar fallback CPU jelas.
+    """
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        roots = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
+        roots.extend(Path(p) for p in sys.path if p)
+        seen: set[Path] = set()
+        for root in roots:
+            for dll_dir in (root / "onnxruntime" / "capi",
+                            *sorted((root / "nvidia").glob("*/bin"))):
+                try:
+                    dll_dir = dll_dir.resolve()
+                except OSError:
+                    continue
+                if dll_dir.is_dir() and dll_dir not in seen:
+                    seen.add(dll_dir)
+                    try:
+                        os.add_dll_directory(str(dll_dir))
+                    except OSError as exc:
+                        log(f"PERINGATAN: gagal mendaftarkan folder DLL {dll_dir}: {exc}")
+    preload = getattr(ort, "preload_dlls", None)
+    if callable(preload):
+        try:
+            preload(directory="")
+        except Exception as exc:
+            log(f"PERINGATAN: preload DLL CUDA/cuDNN gagal: {exc}")
+
+
 class RVMRunner:
     """Inferensi RVM dengan recurrent states diteruskan antar-frame."""
 
@@ -111,16 +192,20 @@ class RVMRunner:
                 f"Model RVM tidak ditemukan: {p}. Unduh lewat tombol di aplikasi "
                 "atau pilih file .onnx manual.")
         available = ort.get_available_providers()
-        self.log(f"ONNX Runtime provider tersedia: {', '.join(available)}")
+        self.log(f"ONNX Runtime {getattr(ort, '__version__', '?')} provider tersedia: "
+                 f"{', '.join(available)}")
         want_cuda = provider in ("auto", "cuda")
+        if want_cuda:
+            _preload_cuda_dlls(ort, self.log)
         providers: list = []
         if want_cuda and "CUDAExecutionProvider" in available:
             providers.append(("CUDAExecutionProvider", {"device_id": 0}))
-        elif want_cuda and provider == "cuda":
-            self.log("PERINGATAN: CUDA diminta tetapi CUDAExecutionProvider tidak "
-                     "tersedia (pasang onnxruntime-gpu + driver/CUDA/cuDNN). "
-                     "Fallback ke CPU.")
+        elif want_cuda:
+            self.log("PERINGATAN: CUDA diminta/auto tetapi CUDAExecutionProvider "
+                     "tidak tersedia di paket ONNX Runtime ini. Fallback ke CPU.")
         providers.append("CPUExecutionProvider")
+        requested = [p[0] if isinstance(p, tuple) else p for p in providers]
+        self.log(f"Provider diminta ({provider}): {', '.join(requested)}")
 
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -136,12 +221,20 @@ class RVMRunner:
                 raise
         active = self.session.get_providers()
         self.provider = active[0] if active else "CPUExecutionProvider"
+        self.log(f"Provider aktif sesi: {', '.join(active) if active else '-'}")
         self.log(f"Model RVM aktif: {p.name} via {self.provider}")
+        if want_cuda and self.provider != "CUDAExecutionProvider":
+            self.log("PERINGATAN: CUDA diminta/auto tetapi sesi aktif bukan CUDA; "
+                     "fallback CPU. Penyebab umum: DLL CUDA 12/cuDNN 9 tidak "
+                     "terbundel/termuat atau driver NVIDIA belum cukup baru. "
+                     "Provider tersedia saja bukan bukti CUDA aktif.")
         if "fp16" in p.name.lower() and self.provider == "CPUExecutionProvider":
             self.log("Catatan: model FP16 di CPU bisa lambat; model FP32 "
                      "direkomendasikan untuk CPU.")
-        inp = self.session.get_inputs()[0]
-        self._fp16 = "float16" in str(inp.type)
+        self._input_types = {inp.name: str(inp.type)
+                             for inp in self.session.get_inputs()}
+        self.log("Tipe input RVM: " + ", ".join(
+            f"{name}={type_name}" for name, type_name in self._input_types.items()))
         self.reset()
 
     def reset(self) -> None:
@@ -151,16 +244,8 @@ class RVMRunner:
         """Satu frame BGR uint8 -> alpha float32 0..1 (ukuran sama)."""
         h, w = frame_bgr.shape[:2]
         ratio = downsample if downsample > 0 else auto_downsample(w, h)
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        src = np.transpose(rgb, (2, 0, 1))[None]
-        dtype = np.float16 if self._fp16 else np.float32
-        feeds: dict[str, np.ndarray] = {"src": src.astype(dtype)}
-        for i in range(4):
-            state = self._states[i]
-            if state is None:
-                state = np.zeros((1, 1, 1, 1), dtype=dtype)
-            feeds[f"r{i+1}i"] = state.astype(dtype)
-        feeds["downsample_ratio"] = np.array([ratio], dtype=dtype)
+        feeds = build_rvm_feeds(frame_bgr, self._states, ratio,
+                                self._input_types)
         outputs = self.session.run(None, feeds)
         # Urutan output RVM: fgr, pha, r1o, r2o, r3o, r4o
         pha = outputs[1]

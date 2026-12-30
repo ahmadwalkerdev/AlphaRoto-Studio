@@ -2,9 +2,9 @@
 
 Contoh rilis GitHub:
   python tools/make_update_manifest.py \
-    --installer dist-installer/AlphaRotoStudio-Setup-1.3.1.exe \
-    --version 1.3.1 \
-    --base-url https://github.com/ahmadwalkerdev/AlphaRoto-Studio/releases/download/v1.3.1 \
+    --installer dist-installer/AlphaRotoStudio-Setup-1.3.2.exe \
+    --version 1.3.2 \
+    --base-url https://github.com/ahmadwalkerdev/AlphaRoto-Studio/releases/download/v1.3.2 \
     --notes "Installer NSIS + update dari dalam aplikasi"
 """
 from __future__ import annotations

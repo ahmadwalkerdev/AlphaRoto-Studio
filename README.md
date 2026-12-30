@@ -209,8 +209,11 @@ NSIS sendiri bisa dikompilasi ulang di Linux dengan `makensis` sesudah
 payload Windows tersedia, tetapi itu tidak menggantikan freeze Windows.
 
 Catatan: payload/installer hasil build **tidak** berisi model AI; pengguna
-mengunduhnya sekali dari dalam aplikasi. Varian GPU tetap membutuhkan driver
-NVIDIA + CUDA/cuDNN yang cocok di PC pengguna (lihat Troubleshooting).
+mengunduhnya sekali dari dalam aplikasi. Varian GPU membundel DLL runtime
+CUDA 12/cuDNN 9 dari paket NVIDIA resmi, jadi CUDA Toolkit/cuDNN sistem
+tidak wajib; driver NVIDIA yang cukup baru tetap wajib (CUDA 12.8:
+driver Windows 570.65+). Provider tersedia di log bukan bukti CUDA aktif;
+cek baris "Provider aktif sesi" harus memuat `CUDAExecutionProvider`.
 Installer belum code-signed, jadi SmartScreen bisa memperingatkan publisher
 tidak dikenal; periksa SHA-256 dari `update.json`/rilis sebelum memilih
 **More info → Run anyway**.
@@ -267,9 +270,9 @@ dibuka lagi otomatis.
 
    ```bat
    python tools\make_update_code.py ^
-     --installer dist-installer\AlphaRotoStudio-Setup-1.3.1.exe ^
-     --installer-url https://URL-UNGGAHAN-SEMENTARA/AlphaRotoStudio-Setup-1.3.1.exe ^
-     --version 1.3.1 --valid-days 2 --notes "Catatan rilis"
+     --installer dist-installer\AlphaRotoStudio-Setup-1.3.2.exe ^
+     --installer-url https://URL-UNGGAHAN-SEMENTARA/AlphaRotoStudio-Setup-1.3.2.exe ^
+     --version 1.3.2 --valid-days 2 --notes "Catatan rilis"
    ```
 
    Script menghitung ukuran + SHA-256 dan mencetak kode
@@ -301,11 +304,11 @@ Dua cara memicu rilis:
 
 - **Tag:** naikkan `alpha_roto.__version__` dan versi installer NSIS ke
   versi baru, commit ke `main`, lalu buat dan push tag yang cocok,
-  misalnya `v1.3.1`. Workflow gagal bila tag dan
+  misalnya `v1.3.2`. Workflow gagal bila tag dan
   `alpha_roto.__version__` tidak sama.
 - **Manual dari GitHub Actions:** jalankan workflow **Release Windows**
   lewat **Run workflow** dari branch `main`, isi input `tag` (bawaan
-  `v1.3.1`). Untuk rilis pertama, workflow membuat tag dan GitHub Release
+  `v1.3.2`). Untuk rilis pertama, workflow membuat tag dan GitHub Release
   dari commit `main` yang sedang dijalankan, jadi tag manual tidak wajib.
   Input tag tetap harus cocok dengan `alpha_roto.__version__`.
 
@@ -373,9 +376,11 @@ editor video, atau browser untuk memeriksa transparansi.
 - Pastikan memakai venv `requirements-gpu.txt` (bukan `onnxruntime` CPU).
 - Log aplikasi menampilkan provider yang tersedia dan yang aktif; bila CUDA
   gagal, alasannya ditulis di log dan proses lanjut di CPU.
-- `onnxruntime-gpu` membutuhkan driver NVIDIA terbaru serta CUDA 12.x +
-  cuDNN 9 yang cocok dengan versinya. Bila DLL CUDA/cuDNN tidak ditemukan,
-  pasang CUDA Toolkit + cuDNN atau gunakan varian CPU.
+- Rilis GPU dipin ke `onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27` (build
+  CUDA 12.8 + cuDNN 9; >=1.27 default CUDA 13) dan spec PyInstaller
+  membundel DLL NVIDIA ke `_internal/onnxruntime/capi`. Bila log tetap
+  fallback CPU, perbarui driver NVIDIA (Windows 570.65+ untuk CUDA 12.8)
+  dan kirim baris provider diminta/aktif dari log.
 - Model FP16 di CPU bisa lambat; gunakan FP32 untuk CPU.
 
 **FFmpeg tidak ditemukan**

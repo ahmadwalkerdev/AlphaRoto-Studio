@@ -19,6 +19,7 @@ Freeze wajib di Windows/CI Windows agar DLL Python/Qt/CUDA cocok dengan PC
 pengguna; spec ini tidak mengubah binary Linux menjadi payload Windows.
 """
 from pathlib import Path
+import sysconfig
 
 datas, binaries, hiddenimports = [], [], []
 
@@ -40,6 +41,25 @@ try:
     binaries += ort_binaries
     hiddenimports += ort_hidden
     binaries += collect_dynamic_libs("cv2")
+
+    # Paket nvidia-*-cu12 tidak diimpor sebagai modul Python oleh aplikasi,
+    # jadi PyInstaller tidak otomatis membawa DLL-nya. Kumpulkan DLL dari
+    # site-packages/nvidia/*/bin ke onnxruntime/capi, folder yang sama
+    # dengan onnxruntime_providers_cuda.dll, agar pencarian DLL Windows
+    # menemukan cudart/cuBLAS/cuFFT/cuRAND/NVRTC/cuDNN tanpa CUDA Toolkit
+    # sistem. Lisensi paket NVIDIA ikut disertakan.
+    site_packages = Path(sysconfig.get_paths()["purelib"])
+    nvidia_dlls = sorted((site_packages / "nvidia").glob("*/bin/*.dll"))
+    binaries += [(str(dll), "onnxruntime/capi") for dll in nvidia_dlls]
+    nvidia_licenses = sorted(
+        site_packages.glob("nvidia_*-cu12-*.dist-info/licenses/*"))
+    datas += [(str(license_file), "licenses/nvidia")
+              for license_file in nvidia_licenses if license_file.is_file()]
+    if nvidia_dlls:
+        print(f"spec: {len(nvidia_dlls)} DLL NVIDIA CUDA/cuDNN ikut payload")
+    else:
+        print("PERINGATAN spec: DLL NVIDIA CUDA/cuDNN tidak ditemukan; "
+              "payload GPU bisa fallback CPU bila sistem tidak punya CUDA/cuDNN")
 except Exception as exc:
     print(f"PERINGATAN spec: onnxruntime/cv2 tidak lengkap ({exc})")
 

@@ -8,7 +8,7 @@
 ;   update_config.json, unduhan update) TIDAK disentuh installer/uninstaller.
 ;
 ; Build lewat build_installer.bat, atau manual:
-;   makensis /DAPP_VERSION=1.3.1 installer\AlphaRotoStudio.nsi
+;   makensis /DAPP_VERSION=1.3.2 installer\AlphaRotoStudio.nsi
 ; Define opsional: PAYLOAD_DIR, SOURCE_DIR, OUTPUT_FILE, ESTIMATED_SIZE_KB.
 ; Update senyap dari aplikasi:  AlphaRotoStudio-Setup-<versi>.exe /S /RESTARTAPP=1
 
@@ -23,7 +23,7 @@ ManifestSupportedOS Win10
 !include "WordFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "1.3.1"
+  !define APP_VERSION "1.3.2"
 !endif
 !ifndef PAYLOAD_DIR
   !define PAYLOAD_DIR "..\dist\AlphaRotoStudio"
