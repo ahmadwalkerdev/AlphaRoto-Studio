@@ -63,7 +63,10 @@ def test_nsis_installer_is_per_user_and_preserves_appdata():
     assert 'InstallDir "$LOCALAPPDATA\\Programs\\${APP_NAME}"' in nsi
     assert "!include \"MUI2.nsh\"" in nsi
     assert "Unicode True" in nsi
-    assert "SetCompressor /SOLID lzma" in nsi
+    # Non-solid wajib: payload CUDA besar membuat makensis 32-bit gagal
+    # mmap datablock SOLID (Internal compiler error #12345, run #4/#5).
+    assert "SetCompressor lzma" in nsi
+    assert "/SOLID" not in nsi
     assert 'MUI_LANGUAGE "Indonesian"' in nsi
     assert 'MUI_LANGUAGE "English"' in nsi
     assert "WriteUninstaller" in nsi

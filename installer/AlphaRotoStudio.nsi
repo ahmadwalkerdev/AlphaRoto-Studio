@@ -48,8 +48,11 @@ OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${REG_APP}" "InstallLocation"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
-SetCompressorDictSize 64
+; Non-solid: payload CUDA >1,5 GB membuat makensis 32-bit gagal mmap
+; datablock SOLID raksasa (Internal compiler error #12345). LZMA per-file
+; tetap mengompresi tiap DLL tanpa satu datablock gabungan.
+SetCompressor lzma
+SetCompressorDictSize 32
 ShowInstDetails show
 ShowUnInstDetails show
 BrandingText "${APP_NAME} ${APP_VERSION}"
